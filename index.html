@@ -1,0 +1,391 @@
+"""Cây thông Noel hiệu ứng động trên Terminal có lời chúc riêng.
+
+Chạy:
+    python cay_thong.py
+    python cay_thong.py --mau classic --toc-do 1.0
+
+Thoát nhanh: bấm Ctrl + C.
+"""
+
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import random
+import shutil
+import sys
+import textwrap
+import time
+import unicodedata
+from dataclasses import dataclass
+
+RESET = "\033[0m"
+ERASE_EOL = "\033[K"
+HIDE_CURSOR = "\033[?25l"
+SHOW_CURSOR = "\033[?25h"
+
+BANG_MAU: dict[str, dict[str, object]] = {
+    "rainbow": {
+        "den": [91, 93, 96, 97, 95],
+        "la_dam": 32,
+        "la_tuoi": 92,
+        "sao": 93,
+    },
+    "classic": {
+        "den": [91, 93, 97],
+        "la_dam": 32,
+        "la_tuoi": 92,
+        "sao": 93,
+    },
+    "frost": {
+        "den": [96, 94, 97],
+        "la_dam": 36,
+        "la_tuoi": 96,
+        "sao": 97,
+    },
+}
+
+KIEU_CHU_LOI_CHUC: list[tuple[int, bool]] = [
+    (93, True),
+    (97, False),
+    (91, True),
+]
+
+
+@dataclass
+class BongDen:
+    """Thông tin bóng đèn hoặc dây trang trí trên tán cây."""
+
+    mau: int
+    chu_ky: int
+    lech_pha: int
+    la_day_den: bool = False
+
+
+@dataclass
+class ONhoCay:
+    """Một ô ký tự trên tán cây thông."""
+
+    dong: int
+    cot: int
+    ky_tu: str
+    la_sang: bool
+    bong_den: BongDen | None = None
+
+
+def sgr(ma_mau: int, in_dam: bool = False) -> str:
+    """Tạo mã màu ANSI cho Terminal."""
+    tien_to = "1;" if in_dam else ""
+    return f"\033[{tien_to}{ma_mau}m"
+
+
+def chuan_hoa_ten(du_lieu: str) -> str:
+    """Chuẩn hóa tiếng Việt có dấu và lọc ký tự làm lệch hàng."""
+    chuan = unicodedata.normalize("NFC", du_lieu)
+    loc = "".join(
+        ch
+        for ch in chuan
+        if unicodedata.east_asian_width(ch) not in ("W", "F")
+        and unicodedata.category(ch) != "Mn"
+    )
+    sach = " ".join(loc.split()).strip()
+    return sach if sach else "bạn"
+
+
+def tao_danh_sach_o_cay(chieu_cao: int, cx: int, ds_den: list[int], rng: random.Random) -> list[ONhoCay]:
+    """Tạo tán cây đối xứng hai bên từ đỉnh xuống gốc."""
+    ds_o: list[ONhoCay] = []
+    vien_tang = {3, 7, 11, chieu_cao - 1}
+
+    for r in range(chieu_cao):
+        y = r + 1
+        sat_vien_tang = r in vien_tang
+        for k in range(r + 1):
+            x = cx - r + 2 * k
+            o_mep = k in (0, r)
+            la_day_den = (not o_mep) and ((r + k) % 5 == 0)
+
+            if o_mep:
+                ky_tu = "✦" if sat_vien_tang else "*"
+                bong_den = BongDen(
+                    mau=rng.choice(ds_den),
+                    chu_ky=rng.randint(6, 11),
+                    lech_pha=rng.randint(0, 10),
+                )
+            elif la_day_den:
+                ky_tu = "~"
+                bong_den = BongDen(
+                    mau=rng.choice(ds_den),
+                    chu_ky=8,
+                    lech_pha=(r + k) % 8,
+                    la_day_den=True,
+                )
+            elif (r + k) % 3 == 0:
+                ky_tu = "o"
+                bong_den = BongDen(
+                    mau=rng.choice(ds_den),
+                    chu_ky=rng.randint(7, 12),
+                    lech_pha=rng.randint(0, 11),
+                )
+            elif (r * 2 + k) % 4 == 0:
+                ky_tu = "+"
+                bong_den = BongDen(
+                    mau=rng.choice(ds_den),
+                    chu_ky=rng.randint(6, 12),
+                    lech_pha=rng.randint(0, 11),
+                )
+            else:
+                ky_tu = "^" if (r + k) % 2 == 0 else "*"
+                bong_den = None
+
+            ds_o.append(
+                ONhoCay(
+                    dong=y,
+                    cot=x,
+                    ky_tu=ky_tu,
+                    la_sang=((r + k) % 2 == 0),
+                    bong_den=bong_den,
+                )
+            )
+    return ds_o
+
+
+def tao_loi_chuc(ten: str, be_rong_toi_da: int) -> list[tuple[str, tuple[int, bool]]]:
+    """Chia dòng lời chúc có tên cho vừa khung Terminal."""
+    do_rong_ngat = max(18, min(be_rong_toi_da, 64))
+    cac_cau = (
+        f"✦ Chúc {ten} ✦",
+        "một mùa Giáng sinh an lành, ấm áp và thật nhiều niềm vui!",
+        "Chúc năm mới luôn rạng rỡ, vạn sự như ý nhé!",
+    )
+    ket_qua: list[tuple[str, tuple[int, bool]]] = []
+    for cau, kieu in zip(cac_cau, KIEU_CHU_LOI_CHUC):
+        cac_doan = textwrap.wrap(cau, width=do_rong_ngat) or [cau]
+        for doan in cac_doan:
+            ket_qua.append((doan, kieu))
+    return ket_qua
+
+
+def doc_tham_so() -> argparse.Namespace:
+    parser = argparse.ArgumentParser(
+        description="Vẽ cây thông Noel hiệu ứng tuyết rơi, đèn nhấp nháy và lời chúc riêng."
+    )
+    parser.add_argument(
+        "--ten",
+        type=str,
+        default=None,
+        help="Tên người nhận lời chúc (nếu bỏ trống sẽ hỏi trực tiếp khi chạy).",
+    )
+    parser.add_argument(
+        "--mau",
+        type=str,
+        choices=sorted(BANG_MAU.keys()),
+        default="rainbow",
+        help="Bảng màu trang trí: rainbow, classic hoặc frost (mặc định: rainbow).",
+    )
+    parser.add_argument(
+        "--cao",
+        type=int,
+        default=15,
+        help="Chiều cao tán cây mong muốn (tự thu gọn nếu màn hình nhỏ).",
+    )
+    parser.add_argument(
+        "--toc-do",
+        type=float,
+        default=1.0,
+        help="Hệ số tốc độ chạy, ví dụ 0.6 (chậm hơn) hoặc 1.5 (nhanh hơn).",
+    )
+    return parser.parse_args()
+
+
+def bat_ho_tro_terminal() -> None:
+    """Bật mã màu ANSI trên Windows và đảm bảo xuất chu���n UTF-8."""
+    if os.name == "nt":
+        os.system("")
+    try:
+        sys.stdout.reconfigure(encoding="utf-8")
+    except Exception:
+        pass
+
+
+def main() -> None:
+    args = doc_tham_so()
+    bat_ho_tro_terminal()
+    rng = random.Random()
+
+    if args.ten is not None:
+        ten = chuan_hoa_ten(args.ten)
+    else:
+        try:
+            raw = input("Nhập tên của bạn: ")
+        except (EOFError, KeyboardInterrupt):
+            print()
+            return
+        ten = chuan_hoa_ten(raw)
+
+    bo_mau = BANG_MAU[args.mau]
+    ds_den: list[int] = bo_mau["den"]  # type: ignore[assignment]
+    la_dam: int = bo_mau["la_dam"]  # type: ignore[assignment]
+    la_tuoi: int = bo_mau["la_tuoi"]  # type: ignore[assignment]
+    mau_sao: int = bo_mau["sao"]  # type: ignore[assignment]
+
+    cols, rows = shutil.get_terminal_size((80, 24))
+    max_w = max(24, cols - 1)
+    dong_loi_chuc = tao_loi_chuc(ten, max_w)
+    so_dong_loi_chuc = len(dong_loi_chuc)
+
+    cao_mong_muon = max(6, min(args.cao, 22))
+    chieu_cao = min(cao_mong_muon, (max_w - 11) // 2, rows - 7 - so_dong_loi_chuc)
+    chieu_cao = max(chieu_cao, 6)
+
+    chieu_rong = max(2 * chieu_cao + 17, max(len(t) for t, _ in dong_loi_chuc) + 6)
+    if chieu_rong % 2 == 0:
+        chieu_rong += 1
+    cx = chieu_rong // 2
+    tong_cao = chieu_cao + 6 + so_dong_loi_chuc
+
+    ds_o = tao_danh_sach_o_cay(chieu_cao, cx, ds_den, rng)
+    dong_mat_dat = chieu_cao + 3
+    tuyet_tich_tu = [0.0] * chieu_rong
+
+    so_bong_tuyet = max(10, chieu_rong * dong_mat_dat // 22)
+    bong_tuyet = [
+        [
+            float(rng.randrange(chieu_rong)),
+            rng.uniform(0.0, float(dong_mat_dat)),
+            rng.choice((0.5, 1.0)),
+        ]
+        for _ in range(so_bong_tuyet)
+    ]
+
+    def cap_nhat_tuyet() -> None:
+        for tuyet in bong_tuyet:
+            tuyet[1] += tuyet[2]
+            tuyet[0] = (tuyet[0] + rng.choice((-1.0, 0.0, 0.0, 1.0))) % chieu_rong
+            xi = int(tuyet[0])
+            if tuyet[1] >= dong_mat_dat - 0.5:
+                if abs(xi - cx) > 2:
+                    tuyet_tich_tu[xi] = min(1.5, tuyet_tich_tu[xi] + 0.12)
+                tuyet[0] = float(rng.randrange(chieu_rong))
+                tuyet[1] = 0.0
+
+    def ve_khung(khung: int, so_o_hien: int, so_ky_tu_loi_chuc: int) -> str:
+        luoi: list[list[tuple[str, str] | None]] = [
+            [None] * chieu_rong for _ in range(chieu_cao + 4)
+        ]
+
+        # Mặt đất và lớp tuyết đọng nhẹ
+        nua_nhip = chieu_cao + 5
+        for x in range(max(0, cx - nua_nhip), min(chieu_rong, cx + nua_nhip + 1)):
+            if tuyet_tich_tu[x] >= 0.85:
+                luoi[dong_mat_dat][x] = ("▲", sgr(97, True))
+            elif tuyet_tich_tu[x] >= 0.35:
+                luoi[dong_mat_dat][x] = ("·", sgr(97, False))
+            else:
+                ky_tu_dat = "═" if abs(x - cx) <= 3 else "─"
+                luoi[dong_mat_dat][x] = (ky_tu_dat, sgr(37))
+
+        # Ngôi sao trên đỉnh
+        if so_o_hien > 0:
+            ky_tu_sao = "★" if (khung // 3) % 2 == 0 else "✦"
+            luoi[0][cx] = (ky_tu_sao, sgr(mau_sao, True))
+
+        # Tán cây và đèn trang trí
+        for o in ds_o[:so_o_hien]:
+            if 0 <= o.dong < chieu_cao + 4 and 0 <= o.cot < chieu_rong:
+                den = o.bong_den
+                if den is not None:
+                    if den.la_day_den:
+                        mau_sang = ds_den[(khung // 2 + o.cot) % len(ds_den)]
+                        luoi[o.dong][o.cot] = (o.ky_tu, sgr(mau_sang, True))
+                    elif ((khung + den.lech_pha) % den.chu_ky) < den.chu_ky * 0.6:
+                        luoi[o.dong][o.cot] = (o.ky_tu, sgr(den.mau, True))
+                    else:
+                        mau_la = la_tuoi if o.la_sang else la_dam
+                        luoi[o.dong][o.cot] = (o.ky_tu, sgr(mau_la, o.la_sang))
+                else:
+                    mau_la = la_tuoi if o.la_sang else la_dam
+                    luoi[o.dong][o.cot] = (o.ky_tu, sgr(mau_la, o.la_sang))
+
+        # Thân cây và hai hộp quà hai bên
+        if so_o_hien >= len(ds_o):
+            for y in (chieu_cao + 1, chieu_cao + 2):
+                for x in (cx - 1, cx, cx + 1):
+                    if 0 <= x < chieu_rong:
+                        ky_tu_than = "║" if x == cx else "│"
+                        luoi[y][x] = (ky_tu_than, sgr(33, True))
+
+            khoang_cach = max(5, chieu_cao // 2 + 3)
+            lx = cx - khoang_cach - 2
+            rx = cx + khoang_cach
+            for i, ch in enumerate("[+]"):
+                if 0 <= lx + i < chieu_rong:
+                    luoi[chieu_cao + 2][lx + i] = (ch, sgr(91, True))
+                if 0 <= rx + i < chieu_rong:
+                    luoi[chieu_cao + 2][rx + i] = (ch, sgr(94, True))
+
+        # Tuyết rơi quanh khung (tránh đè vào tán cây)
+        for sx, sy, sp in bong_tuyet:
+            yi = int(sy)
+            xi = int(sx)
+            if not (0 <= yi < dong_mat_dat) or luoi[yi][xi] is not None:
+                continue
+            if 1 <= yi <= chieu_cao and abs(xi - cx) <= yi:
+                continue
+            ky_tu_tuyet = "*" if sp > 0.75 else "·"
+            luoi[yi][xi] = (ky_tu_tuyet, sgr(97))
+
+        cac_dong: list[str] = []
+        for hang in luoi:
+            phan: list[str] = []
+            for muc in hang:
+                if muc is None:
+                    phan.append(" ")
+                else:
+                    net_ve, kieu_ma = muc
+                    phan.append(f"{kieu_ma}{net_ve}{RESET}")
+            cac_dong.append("".join(phan) + ERASE_EOL)
+
+        cac_dong.append(ERASE_EOL)
+
+        # Lời chúc gõ dần từng chữ
+        da_qua = 0
+        for cau, (mau_chu, in_dam) in dong_loi_chuc:
+            le_trai = max(0, (chieu_rong - len(cau)) // 2)
+            so_hien = max(0, min(len(cau), so_ky_tu_loi_chuc - da_qua))
+            noi_dung = f"{sgr(mau_chu, in_dam)}{cau[:so_hien]}{RESET}" if so_hien > 0 else ""
+            cac_dong.append(" " * le_trai + noi_dung + ERASE_EOL)
+            da_qua += len(cau)
+
+        return "\n".join(cac_dong)
+
+    toc_do = max(0.2, args.toc_do)
+    buoc_hien = max(1, math.ceil(len(ds_o) / 45))
+    so_khung_cay = math.ceil(len(ds_o) / buoc_hien)
+    tong_chu_loi_chuc = sum(len(t) for t, _ in dong_loi_chuc)
+    so_khung_loi_chuc = math.ceil(tong_chu_loi_chuc / 2)
+    tong_so_khung = so_khung_cay + so_khung_loi_chuc + 85
+    thoi_gian_nghi = 0.07 / toc_do
+
+    out = sys.stdout
+    out.write(HIDE_CURSOR + "\n")
+    try:
+        for khung in range(tong_so_khung):
+            if khung > 0:
+                out.write(f"\033[{tong_cao}A\r")
+            cap_nhat_tuyet()
+            so_o_hien = min(len(ds_o), (khung + 1) * buoc_hien)
+            so_ky_tu_loi_chuc = max(0, (khung - so_khung_cay) * 2)
+            out.write(ve_khung(khung, so_o_hien, so_ky_tu_loi_chuc) + "\n")
+            out.flush()
+            time.sleep(thoi_gian_nghi)
+    except KeyboardInterrupt:
+        pass
+    finally:
+        out.write(SHOW_CURSOR + RESET)
+        out.flush()
+
+
+if __name__ == "__main__":
+    main()
